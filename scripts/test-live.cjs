@@ -129,10 +129,11 @@ async function main() {
 			resource: 'collection',
 			operation: 'create',
 			name: stamp,
-			additionalFields: { labels: labelName, isPinned: false },
+			additionalFields: { labels: labelName, isPinned: true },
 		});
 		collectionId = collection.json.id;
 		assert.ok(collectionId);
+		assert.equal(collection.json.is_pinned, true);
 		await run({ resource: 'collection', operation: 'get', collectionId });
 		await run({
 			resource: 'collection',
@@ -174,6 +175,16 @@ async function main() {
 		});
 		secondBookmarkId = second.json.id;
 		assert.ok(secondBookmarkId);
+		const selected = await run({
+			resource: 'bookmark',
+			operation: 'getMany',
+			returnAll: true,
+			filters: { id: `${bookmarkId}, ${secondBookmarkId}` },
+		});
+		assert.deepEqual(
+			selected.map((item) => item.json.id).sort(),
+			[bookmarkId, secondBookmarkId].sort(),
+		);
 		for (let attempt = 0; attempt < 30; attempt++) {
 			const [bookmark] = await run({
 				resource: 'bookmark',

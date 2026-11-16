@@ -106,6 +106,19 @@ export class Readeck implements INodeType {
 										: 'text/markdown',
 						},
 					});
+					const contentType = response.headers['content-type']?.split(';')[0].trim().toLowerCase();
+					const expectedType =
+						format === 'epub'
+							? 'application/epub+zip'
+							: format === 'html'
+								? 'text/html'
+								: 'text/markdown';
+					if (contentType && contentType !== expectedType)
+						throw new NodeOperationError(
+							this.getNode(),
+							`Expected ${expectedType} from Readeck but received ${contentType}. Check the URL and reverse proxy configuration.`,
+							{ itemIndex },
+						);
 					if (format === 'epub') {
 						const binary = await this.helpers.prepareBinaryData(
 							response.body as unknown as Buffer,
@@ -191,6 +204,12 @@ export class Readeck implements INodeType {
 								{ itemIndex },
 							);
 						const id = location.replace(/\/+$/, '').split('/').pop()!;
+						if (body.is_pinned === true)
+							await request(this, itemIndex, {
+								method: 'PATCH',
+								url: `/bookmarks/collections/${encodeURIComponent(decodeURIComponent(id))}`,
+								body: { is_pinned: true },
+							});
 						data = (
 							await request(this, itemIndex, {
 								method: 'GET',
@@ -202,8 +221,13 @@ export class Readeck implements INodeType {
 					throw new NodeOperationError(this.getNode(), `Unsupported operation: ${operation}`, {
 						itemIndex,
 					});
-				for (const record of Array.isArray(data) ? data : [data])
+				for (const record of Array.isArray(data) ? data : [data]) {
+					if (!record || typeof record !== 'object')
+						throw new NodeOperationError(this.getNode(), 'Expected a JSON object from Readeck', {
+							itemIndex,
+						});
 					output.push({ json: record, pairedItem: { item: itemIndex } });
+				}
 			} catch (error) {
 				if (!this.continueOnFail()) {
 					if (error instanceof NodeApiError || error instanceof NodeOperationError) {

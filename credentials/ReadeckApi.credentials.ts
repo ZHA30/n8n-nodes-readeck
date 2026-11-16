@@ -15,13 +15,14 @@ export class ReadeckApi implements ICredentialType {
 	documentationUrl = 'https://readeck.org/en/docs/';
 	properties: INodeProperties[] = [
 		{
-			displayName: 'API URL',
+			displayName: 'Readeck URL',
 			name: 'url',
 			type: 'string',
 			default: '',
-			placeholder: 'https://readeck.example.com/api',
+			placeholder: 'https://readeck.example.com',
 			required: true,
-			description: 'Readeck API base URL, including any installation subpath and /api',
+			description:
+				'Readeck base URL, including any installation subpath. The /api suffix is optional.',
 		},
 		{
 			displayName: 'API Token',
@@ -38,9 +39,20 @@ export class ReadeckApi implements ICredentialType {
 	};
 	test: ICredentialTestRequest = {
 		request: {
-			baseURL: '={{$credentials.url.replace(/[/]+$/, "")}}',
+			baseURL: '={{$credentials.url.trim().replace(/[/]+$/, "").replace(/(?:[/]api)?$/, "/api")}}',
 			url: '/profile',
 			method: 'GET',
 		},
+		rules: [
+			{
+				type: 'responseSuccessBody',
+				properties: {
+					key: 'user',
+					value: undefined,
+					message:
+						'The URL did not return a Readeck API profile. Check the URL and reverse proxy configuration.',
+				},
+			},
+		],
 	};
 }

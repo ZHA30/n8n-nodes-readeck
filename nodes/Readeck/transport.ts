@@ -18,8 +18,8 @@ export function apiFields(fields: IDataObject, convertLists = true): IDataObject
 	for (const [key, value] of Object.entries(fields)) {
 		const apiKey = key.replace(/[A-Z]/g, (char) => `_${char.toLowerCase()}`);
 		result[apiKey] =
-			convertLists &&
-			['labels', 'add_labels', 'remove_labels', 'authors'].includes(apiKey) &&
+			(apiKey === 'id' ||
+				(convertLists && ['labels', 'add_labels', 'remove_labels', 'authors'].includes(apiKey))) &&
 			typeof value === 'string'
 				? value
 						.split(',')
@@ -38,9 +38,13 @@ export async function request(
 	options: IHttpRequestOptions,
 ): Promise<ApiResponse> {
 	const credentials = await context.getCredentials('readeckApi');
+	let response: ApiResponse;
 	try {
-		return (await context.helpers.httpRequestWithAuthentication.call(context, 'readeckApi', {
-			baseURL: String(credentials.url).replace(/\/+$/, ''),
+		response = (await context.helpers.httpRequestWithAuthentication.call(context, 'readeckApi', {
+			baseURL: String(credentials.url)
+				.trim()
+				.replace(/\/+$/, '')
+				.replace(/(?:\/api)?$/, '/api'),
 			json: true,
 			returnFullResponse: true,
 			headers: { Accept: 'application/json' },
@@ -50,6 +54,19 @@ export async function request(
 	} catch (error) {
 		throw new NodeApiError(context.getNode(), error as JsonObject, { itemIndex });
 	}
+	const body: unknown = response.body;
+	if (
+		options.json !== false &&
+		body !== '' &&
+		body != null &&
+		(typeof body !== 'object' || Buffer.isBuffer(body))
+	)
+		throw new NodeOperationError(
+			context.getNode(),
+			'Readeck returned a non-JSON response. Check the Readeck URL and any reverse proxy redirects.',
+			{ itemIndex },
+		);
+	return response;
 }
 
 export async function getMany(

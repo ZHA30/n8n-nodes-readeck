@@ -3,7 +3,13 @@
 Manage Readeck bookmarks, collections, highlights, and labels in n8n.
 
 > [!NOTE]
-> Connect with an API URL ending in `/api` and a Bearer token generated in Readeck's profile settings.
+> Connect with a Readeck URL and a Bearer token generated in Readeck's profile settings.
+
+## Install
+
+```sh
+npm i @zha303050/n8n-nodes-readeck
+```
 
 ## Features
 

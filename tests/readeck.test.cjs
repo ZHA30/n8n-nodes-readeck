@@ -4,7 +4,13 @@ const { Readeck } = require('../dist/nodes/Readeck/Readeck.node.js');
 const { ReadeckApi } = require('../dist/credentials/ReadeckApi.credentials.js');
 const { NodeApiError, NodeOperationError } = require('n8n-workflow');
 
-function setup(parameters, respond, count = 1, continueOnFail = false) {
+function setup(
+	parameters,
+	respond,
+	count = 1,
+	continueOnFail = false,
+	url = 'https://example.com/reader/api/',
+) {
 	const requests = [];
 	const context = {
 		getInputData: () => Array.from({ length: count }, () => ({ json: {} })),
@@ -19,7 +25,7 @@ function setup(parameters, respond, count = 1, continueOnFail = false) {
 			position: [0, 0],
 			parameters: {},
 		}),
-		getCredentials: async () => ({ url: 'https://example.com/reader/api/' }),
+		getCredentials: async () => ({ url }),
 		continueOnFail: () => continueOnFail,
 		helpers: {
 			async httpRequestWithAuthentication(credential, options) {
@@ -340,4 +346,105 @@ test('empty export results preserve Readeck 404 errors', async () => {
 		},
 	);
 	await assert.rejects(run(), (error) => error instanceof NodeApiError && error.httpCode === '404');
+});
+
+test('site and API URLs use the same API path in requests and credential tests', async () => {
+	for (const url of [
+		'https://example.com/reader',
+		'https://example.com/reader/',
+		'https://example.com/reader/api',
+		' https://example.com/reader/api/ ',
+	]) {
+		const expression = new ReadeckApi().test.request.baseURL;
+		const resolved = new Function('$credentials', 'return ' + expression.slice(3, -2))({ url });
+		assert.equal(resolved, 'https://example.com/reader/api');
+		await setup(
+			{ resource: 'profile', operation: 'get' },
+			() => ({ body: { user: {} } }),
+			1,
+			false,
+			url,
+		).run();
+	}
+});
+
+test('JSON operations reject HTML before it can become character-indexed output', async () => {
+	for (const parameters of [
+		{ resource: 'bookmark', operation: 'create', url: 'https://example.org' },
+		{ resource: 'bookmark', operation: 'get', bookmarkId: 'book' },
+		{ resource: 'collection', operation: 'create', name: 'Read' },
+		{ resource: 'label', operation: 'update', label: 'old', newName: 'new' },
+		{ resource: 'profile', operation: 'get' },
+		{ resource: 'bookmark', operation: 'getMany', returnAll: true },
+	]) {
+		const { run } = setup(parameters, () => ({ body: '<!doctype html><title>Readeck</title>' }));
+		await assert.rejects(
+			run(),
+			(error) => error instanceof NodeOperationError && /non-JSON/.test(error.message),
+		);
+	}
+});
+
+test('bookmark ID filters send repeated IDs without changing label expressions', async () => {
+	const { requests, run } = setup(
+		{
+			resource: 'bookmark',
+			operation: 'getMany',
+			returnAll: true,
+			filters: { id: ' first, second, ,third ', labels: 'one, two' },
+		},
+		() => ({ body: [] }),
+	);
+	await run();
+	assert.deepEqual(requests[0].qs.id, ['first', 'second', 'third']);
+	assert.equal(requests[0].qs.labels, 'one, two');
+});
+
+test('creating a pinned collection applies pinning before reading details', async () => {
+	const { requests, run } = setup(
+		{
+			resource: 'collection',
+			operation: 'create',
+			name: 'Read',
+			additionalFields: { isPinned: true },
+		},
+		(_r, n) =>
+			n === 1
+				? {
+						statusCode: 201,
+						headers: { location: '/api/bookmarks/collections/new' },
+						body: { message: 'Created' },
+					}
+				: { body: { id: 'new', is_pinned: true } },
+	);
+	const [items] = await run();
+	assert.deepEqual(
+		requests.map((r) => r.method),
+		['POST', 'PATCH', 'GET'],
+	);
+	assert.equal(requests[1].url, '/bookmarks/collections/new');
+	assert.deepEqual(requests[1].body, { is_pinned: true });
+	assert.equal(items[0].json.is_pinned, true);
+});
+
+test('EPUB and Markdown exports reject HTML error pages returned with HTTP 200', async () => {
+	for (const format of ['epub', 'md']) {
+		const { run } = setup(
+			{
+				resource: 'bookmark',
+				operation: 'export',
+				bookmarkId: 'book',
+				format,
+				binaryProperty: 'data',
+			},
+			() => ({
+				headers: { 'content-type': 'text/html; charset=utf-8' },
+				body: format === 'epub' ? Buffer.from('<html>Login</html>') : '<html>Login</html>',
+			}),
+		);
+		await assert.rejects(
+			run(),
+			(error) => error instanceof NodeOperationError && /received text\/html/.test(error.message),
+		);
+	}
 });
