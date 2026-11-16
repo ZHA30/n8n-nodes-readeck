@@ -19,9 +19,16 @@ jobs:
       - name: Check version tag
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: node -e 'if (process.env.RELEASE_TAG !== `v${require("./package.json").version}`) process.exit(1)'
+        run: node -e 'const p=require("./package.json"), l=require("./package-lock.json"); if(process.env.RELEASE_TAG !== `v${p.version}` || l.version !== p.version || l.name !== p.name) process.exit(1)'
       - run: npm install --global npm@11
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test
-      - run: npm publish --access public --provenance
+      - name: Pack release
+        id: pack
+        run: echo "file=$(npm pack --ignore-scripts --quiet)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: ${{ steps.pack.outputs.file }}
+      - run: npm publish "${{ steps.pack.outputs.file }}" --registry https://registry.npmjs.org/ --access public --tag latest --provenance
