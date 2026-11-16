@@ -1,0 +1,62 @@
+{
+  "name": "@zha303050/n8n-nodes-readeck",
+  "version": "0.1.0",
+  "description": "Work with Readeck bookmarks in n8n",
+  "license": "MIT",
+  "keywords": [
+    "n8n-community-node-package",
+    "readeck"
+  ],
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "nodes/Readeck/LICENSE-AGPL-3.0.txt"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "test": "npm run build && node --test tests/*.test.cjs",
+    "lint:fix": "n8n-node lint --fix",
+    "test:live": "node scripts/test-live.cjs"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": false,
+    "credentials": [
+      "dist/credentials/ReadeckApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Readeck/Readeck.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "0.56.1",
+    "@types/node": "22.20.5",
+    "n8n-workflow": "2.47.0",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "author": {
+    "name": "ZHA30",
+    "email": "zha303050@gmail.com"
+  },
+  "homepage": "https://github.com/ZHA30/n8n-nodes-readeck#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZHA30/n8n-nodes-readeck.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ZHA30/n8n-nodes-readeck/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
