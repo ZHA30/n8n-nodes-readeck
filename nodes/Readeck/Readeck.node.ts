@@ -89,6 +89,7 @@ export class Readeck implements INodeType {
 							? { labels: JSON.stringify(identifier) }
 							: { collection: identifier }
 						: {};
+					if (combined) exportQuery.sort = parameter('sort');
 					const response = await request(this, itemIndex, {
 						method: 'GET',
 						url: combined

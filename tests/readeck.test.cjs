@@ -310,12 +310,19 @@ test('label and collection exports produce one EPUB per input with exact label f
 	const label = 'read, "later" / today';
 	const { run, requests } = setup(
 		[
-			{ resource: 'label', operation: 'exportEpub', label, binaryProperty: 'ebook' },
+			{
+				resource: 'label',
+				operation: 'exportEpub',
+				label,
+				binaryProperty: 'ebook',
+				sort: '-published',
+			},
 			{
 				resource: 'collection',
 				operation: 'exportEpub',
 				collectionId: 'collection-id',
 				binaryProperty: 'file',
+				sort: 'title',
 			},
 		],
 		() => ({ body: Buffer.from('PK combined EPUB') }),
@@ -326,8 +333,8 @@ test('label and collection exports produce one EPUB per input with exact label f
 	assert.ok(
 		requests.every((r) => r.url === '/bookmarks/export.epub' && r.encoding === 'arraybuffer'),
 	);
-	assert.deepEqual(requests[0].qs, { labels: JSON.stringify(label) });
-	assert.deepEqual(requests[1].qs, { collection: 'collection-id' });
+	assert.deepEqual(requests[0].qs, { labels: JSON.stringify(label), sort: '-published' });
+	assert.deepEqual(requests[1].qs, { collection: 'collection-id', sort: 'title' });
 	assert.equal(items[0].binary.ebook.mimeType, 'application/epub+zip');
 	assert.equal(items[0].binary.ebook.fileName, 'label-read, _later_ _ today.epub');
 	assert.deepEqual(items[0].json, { label, format: 'epub' });
