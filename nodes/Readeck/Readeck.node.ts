@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
 	NodeApiError,
 	NodeConnectionTypes,
@@ -10,6 +11,14 @@ import {
 } from 'n8n-workflow';
 import { properties } from './properties';
 import { apiFields, getMany, request } from './transport';
+
+const exportTypes: Record<string, string> = {
+	csv: 'text/csv',
+	epub: 'application/epub+zip',
+	html: 'text/html',
+	md: 'text/markdown',
+	'md.zip': 'application/zip',
+};
 
 export class Readeck implements INodeType {
 	description: INodeTypeDescription = {
@@ -62,14 +71,148 @@ export class Readeck implements INodeType {
 				}
 				if (
 					['bookmark', 'collection'].includes(resource) &&
-					!['create', 'getMany', 'exportEpub'].includes(operation)
+					![
+						'create',
+						'getMany',
+						'exportEpub',
+						'exportMany',
+						'import',
+						'importStatus',
+						'syncList',
+						'syncDownload',
+					].includes(operation)
 				) {
 					path += `/${encodeURIComponent(parameter(resource === 'bookmark' ? 'bookmarkId' : 'collectionId'))}`;
 				}
 				const qs: IDataObject =
 					resource === 'label' && operation !== 'getMany' ? { name: parameter('label') } : {};
 				let data: IDataObject | IDataObject[];
-				if (operation === 'getMany') {
+				if (resource === 'cookbook') {
+					if (operation === 'listUrls') {
+						data = (await request(this, itemIndex, { method: 'GET', url: '/cookbook/urls' })).body;
+					} else {
+						const url = parameter('url');
+						const html = this.getNodeParameter('html', itemIndex, '') as string;
+						const asHtml = parameter('responseFormat') === 'html';
+						const response = await request(this, itemIndex, {
+							url: '/cookbook/extract',
+							...(html ? { method: 'POST', body: { url, html } } : { method: 'GET', qs: { url } }),
+							json: !asHtml,
+							...(asHtml
+								? {
+										encoding: 'text',
+										headers: {
+											Accept: 'text/html',
+											...(html ? { 'Content-Type': 'application/json' } : {}),
+										},
+									}
+								: {}),
+						});
+						if (asHtml && !/^text\/html(?:;|$)/i.test(response.headers['content-type'] ?? ''))
+							throw new NodeOperationError(this.getNode(), 'Expected HTML from Readeck Cookbook', {
+								itemIndex,
+							});
+						data = asHtml ? { url, content: response.body as unknown as string } : response.body;
+					}
+				} else if (operation === 'syncList') {
+					const since = this.getNodeParameter('since', itemIndex, '') as string;
+					data = (
+						await request(this, itemIndex, {
+							method: 'GET',
+							url: '/bookmarks/sync',
+							qs: since ? { since } : {},
+						})
+					).body;
+				} else if (operation === 'syncDownload') {
+					const response = await request(this, itemIndex, {
+						method: 'POST',
+						url: '/bookmarks/sync',
+						body: fields('syncOptions'),
+						json: false,
+						encoding: 'arraybuffer',
+						headers: { Accept: 'multipart/mixed' },
+					});
+					const contentType = response.headers['content-type'] ?? '';
+					if (!/^multipart\/mixed\s*;/i.test(contentType))
+						throw new NodeOperationError(
+							this.getNode(),
+							'Expected multipart sync data from Readeck',
+							{ itemIndex },
+						);
+					const binary = await this.helpers.prepareBinaryData(
+						response.body as unknown as Buffer,
+						'bookmarks.mime',
+						'multipart/mixed',
+					);
+					output.push({
+						json: { contentType },
+						binary: { [parameter('syncBinary')]: binary },
+						pairedItem: { item: itemIndex },
+					});
+					continue;
+				} else if (operation === 'importStatus') {
+					data = (
+						await request(this, itemIndex, {
+							method: 'GET',
+							url: `/bookmarks/import/${encodeURIComponent(parameter('trackId'))}`,
+						})
+					).body;
+				} else if (operation === 'import') {
+					const source = parameter('source');
+					const options = fields('importOptions');
+					const response = await request(this, itemIndex, {
+						method: 'POST',
+						url: `/bookmarks/import/${encodeURIComponent(source)}`,
+						...(source === 'wallabag'
+							? {
+									body: {
+										...options,
+										url: parameter('wallabagUrl'),
+										username: parameter('username'),
+										password: parameter('password'),
+										client_id: parameter('clientId'),
+										client_secret: parameter('clientSecret'),
+									},
+								}
+							: await (async () => {
+									const file = await this.helpers.getBinaryDataBuffer(
+										itemIndex,
+										parameter('importBinary'),
+									);
+									const boundary = randomUUID();
+									const parts = Object.entries(options).map(([name, value]) =>
+										Buffer.from(
+											`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${String(value)}\r\n`,
+										),
+									);
+									return {
+										headers: {
+											Accept: 'application/json',
+											'Content-Type': `multipart/form-data; boundary=${boundary}`,
+										},
+										body: Buffer.concat([
+											...parts,
+											Buffer.from(
+												`--${boundary}\r\nContent-Disposition: form-data; name="data"; filename="import"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+											),
+											file,
+											Buffer.from(`\r\n--${boundary}--\r\n`),
+										]),
+									};
+								})()),
+					});
+					const location = response.headers.location;
+					const trackId =
+						location &&
+						new URL(location, 'https://readeck.invalid').pathname.split('/').filter(Boolean).pop();
+					if (!trackId || !/^[a-zA-Z0-9]{18,22}$/.test(trackId))
+						throw new NodeOperationError(
+							this.getNode(),
+							'Readeck did not return an import task ID',
+							{ itemIndex },
+						);
+					data = { trackId, location };
+				} else if (operation === 'getMany') {
 					data = await getMany(
 						this,
 						itemIndex,
@@ -78,64 +221,61 @@ export class Readeck implements INodeType {
 						resource !== 'label' &&
 							!(resource === 'highlight' && path !== '/bookmarks/annotations'),
 					);
-				} else if (operation === 'export' || operation === 'exportEpub') {
+				} else if (['export', 'exportEpub', 'exportMany'].includes(operation)) {
 					const combined = operation === 'exportEpub';
+					const many = operation === 'exportMany';
 					const format = combined ? 'epub' : parameter('format');
-					const identifier = parameter(
-						combined ? (resource === 'label' ? 'label' : 'collectionId') : 'bookmarkId',
-					);
-					const exportQuery: IDataObject = combined
-						? resource === 'label'
-							? { labels: JSON.stringify(identifier) }
-							: { collection: identifier }
-						: {};
+					const identifier = many
+						? 'bookmarks'
+						: parameter(
+								combined ? (resource === 'label' ? 'label' : 'collectionId') : 'bookmarkId',
+							);
+					const exportQuery: IDataObject = many
+						? fields('filters')
+						: combined
+							? resource === 'label'
+								? { labels: JSON.stringify(identifier) }
+								: { collection: identifier }
+							: {};
 					if (combined) exportQuery.sort = parameter('sort');
+					const expectedType = exportTypes[format];
+					const binaryOutput = format === 'epub' || format === 'md.zip';
 					const response = await request(this, itemIndex, {
 						method: 'GET',
-						url: combined
-							? '/bookmarks/export.epub'
-							: `${path}/article${format === 'html' ? '' : `.${format}`}`,
+						url:
+							combined || many
+								? `/bookmarks/export.${format}`
+								: `${path}/article${format === 'html' ? '' : `.${format}`}`,
 						qs: exportQuery,
 						json: false,
-						encoding: format === 'epub' ? 'arraybuffer' : 'text',
-						headers: {
-							Accept:
-								format === 'epub'
-									? 'application/epub+zip'
-									: format === 'html'
-										? 'text/html'
-										: 'text/markdown',
-						},
+						encoding: binaryOutput ? 'arraybuffer' : 'text',
+						headers: { Accept: expectedType },
 					});
 					const contentType = response.headers['content-type']?.split(';')[0].trim().toLowerCase();
-					const expectedType =
-						format === 'epub'
-							? 'application/epub+zip'
-							: format === 'html'
-								? 'text/html'
-								: 'text/markdown';
 					if (contentType && contentType !== expectedType)
 						throw new NodeOperationError(
 							this.getNode(),
 							`Expected ${expectedType} from Readeck but received ${contentType}. Check the URL and reverse proxy configuration.`,
 							{ itemIndex },
 						);
-					if (format === 'epub') {
+					const metadata = many
+						? { format }
+						: { [resource === 'label' ? 'label' : 'id']: identifier, format };
+					if (binaryOutput) {
 						const binary = await this.helpers.prepareBinaryData(
 							response.body as unknown as Buffer,
-							`${combined ? resource + '-' : ''}${identifier.replace(/[\\/:*?"<>|]/g, '_')}.epub`,
-							'application/epub+zip',
+							`${combined ? resource + '-' : ''}${identifier.replace(/[\\/:*?"<>|]/g, '_')}.${format}`,
+							expectedType,
 						);
 						output.push({
-							json: { [resource === 'label' ? 'label' : 'id']: identifier, format },
+							json: metadata,
 							binary: { [parameter('binaryProperty')]: binary },
 							pairedItem: { item: itemIndex },
 						});
 						continue;
 					}
 					data = {
-						id: parameter('bookmarkId'),
-						format,
+						...metadata,
 						content: response.body as unknown as string,
 					};
 				} else if (operation === 'shareLink') {

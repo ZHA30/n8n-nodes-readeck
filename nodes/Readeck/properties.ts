@@ -106,6 +106,7 @@ export const properties: INodeProperties[] = [
 		options: [
 			{ name: 'Bookmark', value: 'bookmark' },
 			{ name: 'Collection', value: 'collection' },
+			{ name: 'Cookbook', value: 'cookbook' },
 			{ name: 'Highlight', value: 'highlight' },
 			{ name: 'Label', value: 'label' },
 			{ name: 'Profile', value: 'profile' },
@@ -115,9 +116,14 @@ export const properties: INodeProperties[] = [
 		['Create', 'create', 'Create a bookmark'],
 		['Delete', 'delete', 'Delete a bookmark'],
 		['Export', 'export', 'Export a bookmark'],
+		['Export Many', 'exportMany', 'Export matching bookmarks'],
 		['Get', 'get', 'Get a bookmark'],
 		['Get Many', 'getMany', 'Get many bookmarks'],
 		['Get Share Link', 'shareLink', 'Get a bookmark share link'],
+		['Import', 'import', 'Start importing bookmarks'],
+		['Get Import Status', 'importStatus', 'Get bookmark import progress'],
+		['List Sync Changes', 'syncList', 'List bookmark sync changes'],
+		['Download Sync Data', 'syncDownload', 'Download bookmark sync data'],
 		['Share by Email', 'shareEmail', 'Share a bookmark by email'],
 		['Update', 'update', 'Update a bookmark'],
 	]),
@@ -143,6 +149,30 @@ export const properties: INodeProperties[] = [
 		['Update', 'update', 'Rename a label'],
 	]),
 	{ ...operation('profile', [['Get', 'get', 'Get the current profile']]), default: 'get' },
+	{
+		...operation('cookbook', [
+			['Extract', 'extract', 'Extract an article'],
+			['List URLs', 'listUrls', 'List URLs from extraction site configurations'],
+		]),
+		default: 'extract',
+	},
+	required('URL', 'url', 'cookbook', ['extract']),
+	{
+		...text('HTML', 'html', 'Optional HTML source to extract'),
+		typeOptions: { rows: 5 },
+		displayOptions: show('cookbook', ['extract']),
+	},
+	{
+		displayName: 'Response Format',
+		name: 'responseFormat',
+		type: 'options',
+		options: [
+			{ name: 'HTML', value: 'html' },
+			{ name: 'JSON', value: 'json' },
+		],
+		default: 'json',
+		displayOptions: show('cookbook', ['extract']),
+	},
 	required('Bookmark ID', 'bookmarkId', 'bookmark', [
 		'get',
 		'update',
@@ -162,6 +192,78 @@ export const properties: INodeProperties[] = [
 	required('Label', 'label', 'label', ['get', 'update', 'delete', 'exportEpub']),
 	required('New Name', 'newName', 'label', ['update']),
 	required('URL', 'url', 'bookmark', ['create']),
+	required('Import Task ID', 'trackId', 'bookmark', ['importStatus']),
+	{
+		displayName: 'Source',
+		name: 'source',
+		type: 'options',
+		options: [
+			['Browser Bookmarks', 'browser'],
+			['CSV', 'csv'],
+			['GoodLinks', 'goodlinks'],
+			['Linkwarden', 'linkwarden'],
+			['Pinboard', 'pinboard'],
+			['Pocket', 'pocket-file'],
+			['Readwise', 'readwise'],
+			['Text', 'text'],
+			['Wallabag', 'wallabag'],
+		].map(([name, value]) => ({ name, value })),
+		default: 'browser',
+		displayOptions: show('bookmark', ['import']),
+	},
+	{
+		...required('Input Binary Field', 'importBinary', 'bookmark', ['import']),
+		default: 'data',
+		displayOptions: { ...show('bookmark', ['import']), hide: { source: ['wallabag'] } },
+	},
+	...[
+		['Wallabag URL', 'wallabagUrl'],
+		['Username', 'username'],
+		['Password', 'password'],
+		['Client ID', 'clientId'],
+		['Client Secret', 'clientSecret'],
+	].map(
+		([label, name]): INodeProperties => ({
+			...required(label, name, 'bookmark', ['import']),
+			displayOptions: { show: { ...show('bookmark', ['import']).show, source: ['wallabag'] } },
+			...(['password', 'clientSecret'].includes(name) ? { typeOptions: { password: true } } : {}),
+		}),
+	),
+	group(
+		'Options',
+		'importOptions',
+		'bookmark',
+		['import'],
+		[
+			flag('Archive', 'archive', 'Whether to archive imported bookmarks'),
+			flag('Ignore Duplicates', 'ignoreDuplicates', 'Whether to skip existing bookmarks'),
+			flag('Mark as Read', 'markRead', 'Whether to mark imported bookmarks as read'),
+			text('Label', 'label', 'Label to add to imported bookmarks'),
+		],
+	),
+	{
+		...text('Since', 'since', 'RFC 3339 date and time from which to include updates and deletions'),
+		displayOptions: show('bookmark', ['syncList']),
+	},
+	group(
+		'Options',
+		'syncOptions',
+		'bookmark',
+		['syncDownload'],
+		[
+			text('IDs', 'id', 'Comma-separated bookmark IDs'),
+			choices('Sort', 'sort', ['updated', '-updated', 'created', '-created']),
+			flag('Include HTML', 'withHtml', 'Whether to include saved HTML'),
+			flag('Include JSON', 'withJson', 'Whether to include bookmark metadata'),
+			flag('Include Markdown', 'withMarkdown', 'Whether to include Markdown'),
+			flag('Include Resources', 'withResources', 'Whether to include archived resources'),
+			text('Resource Prefix', 'resourcePrefix', 'Prefix for resource links'),
+		],
+	),
+	{
+		...required('Output Binary Field', 'syncBinary', 'bookmark', ['syncDownload']),
+		default: 'data',
+	},
 	group(
 		'Additional Fields',
 		'additionalFields',
@@ -171,6 +273,7 @@ export const properties: INodeProperties[] = [
 			text('Title', 'title'),
 			labels(),
 			text('Created', 'created', 'Creation date in RFC 3339 format'),
+			flag('Find Main Content', 'featureFindMain', 'Whether to detect the main content'),
 			{
 				...text('HTML', 'html', 'HTML source to extract instead of fetching the URL'),
 				typeOptions: { rows: 5 },
@@ -246,8 +349,19 @@ export const properties: INodeProperties[] = [
 		'Filters',
 		'filters',
 		'bookmark',
-		['getMany'],
-		[...filters, text('Sort', 'sort', 'Readeck sort expression, for example -created')],
+		['getMany', 'exportMany'],
+		[
+			...filters,
+			text('Sort', 'sort', 'Readeck sort expression, for example -created'),
+			{
+				displayName: 'Random Seed',
+				name: 'seed',
+				type: 'number',
+				default: 0,
+				typeOptions: { minValue: 0, maxValue: 999999 },
+				description: 'Seed for reproducible results when sorting by random',
+			},
+		],
 	),
 	group(
 		'Filters',
@@ -269,14 +383,33 @@ export const properties: INodeProperties[] = [
 		displayOptions: show('bookmark', ['export']),
 	},
 	{
+		displayName: 'Format',
+		name: 'format',
+		type: 'options',
+		options: [
+			{ name: 'Browser Bookmarks (HTML)', value: 'html' },
+			{ name: 'CSV', value: 'csv' },
+			{ name: 'EPUB', value: 'epub' },
+			{ name: 'Markdown ZIP', value: 'md.zip' },
+		],
+		default: 'epub',
+		displayOptions: show('bookmark', ['exportMany']),
+	},
+	{
 		...text(
 			'Output Binary Field',
 			'binaryProperty',
-			'Name of the output binary field containing the EPUB',
+			'Name of the output binary field containing the export',
 		),
 		default: 'data',
 		required: true,
-		displayOptions: { show: { resource: ['bookmark'], operation: ['export'], format: ['epub'] } },
+		displayOptions: {
+			show: {
+				resource: ['bookmark'],
+				operation: ['export', 'exportMany'],
+				format: ['epub', 'md.zip'],
+			},
+		},
 	},
 	{
 		...text(

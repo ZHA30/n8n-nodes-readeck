@@ -16,7 +16,10 @@ npm i @zha303050/n8n-nodes-readeck
 Use Readeck's bookmark API with automatic pagination and one output item per record.
 
 - **Bookmarks**: Create, retrieve, search, update, and delete bookmarks, with creation returning the ID before page extraction finishes.
-- **Exports**: Read articles as HTML or Markdown text, or export individual bookmarks and entire labels or collections as EPUB files in a configurable binary field.
+- **Exports**. Read saved articles as HTML or Markdown, or export filtered bookmarks as CSV, browser bookmarks HTML, EPUB, or Markdown ZIP.
+- **Cookbook**. List configured site URLs and extract from a URL or supplied HTML using a token with Cookbook read access.
+- **Imports**. Start a file or Wallabag import and use the returned task ID to check its progress.
+- **Sync**. List bookmark changes since a timestamp and download sync data as multipart binary with the original content type.
 - **Sharing**: Generate public links or send bookmarks by email, optionally including notes and highlights.
 - **Collections**: Create, list, retrieve, update, and delete saved bookmark filters.
 - **Highlights**: List highlights globally or per bookmark, create XPath ranges relative to the article body, update colors, and delete highlights.

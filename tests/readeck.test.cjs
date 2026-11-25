@@ -44,10 +44,109 @@ function setup(
 				assert.ok(Buffer.isBuffer(buffer));
 				return { data: buffer.toString('base64'), fileName, mimeType };
 			},
+			async getBinaryDataBuffer(index, field) {
+				assert.equal(index, 0);
+				assert.equal(field, 'data');
+				return Buffer.from([0, 255, 13, 10]);
+			},
 		},
 	};
 	return { requests, run: () => new Readeck().execute.call(context) };
 }
+
+test('sync download preserves multipart metadata and bytes', async () => {
+	const contentType = 'multipart/mixed; boundary="sync"';
+	const { requests, run } = setup(
+		{
+			resource: 'bookmark',
+			operation: 'syncDownload',
+			syncBinary: 'data',
+			syncOptions: { id: 'one,two', withJson: true },
+		},
+		() => ({ body: Buffer.from('--sync--\r\n'), headers: { 'content-type': contentType } }),
+	);
+	const [[item]] = await run();
+	assert.equal(requests[0].url, '/bookmarks/sync');
+	assert.deepEqual(requests[0].body, { id: ['one', 'two'], with_json: true });
+	assert.equal(item.json.contentType, contentType);
+	assert.equal(Buffer.from(item.binary.data.data, 'base64').toString(), '--sync--\r\n');
+});
+
+test('file import uploads binary bytes and returns an ID for status polling', async () => {
+	const trackId = '123456789abcdefghijk';
+	const location = `/reader/api/bookmarks/import/${trackId}`;
+	const { requests, run } = setup(
+		[
+			{
+				resource: 'bookmark',
+				operation: 'import',
+				source: 'pocket-file',
+				importBinary: 'data',
+				importOptions: { ignoreDuplicates: false },
+			},
+			{ resource: 'bookmark', operation: 'importStatus', trackId },
+		],
+		(_request, number) =>
+			number === 1 ? { headers: { location } } : { body: { scheduled: true } },
+		2,
+	);
+	const [items] = await run();
+	assert.equal(requests[0].url, '/bookmarks/import/pocket-file');
+	assert.match(requests[0].headers['Content-Type'], /^multipart\/form-data; boundary=/);
+	assert.ok(requests[0].body.includes(Buffer.from([0, 255, 13, 10])));
+	assert.match(requests[0].body.toString(), /name="ignore_duplicates"\r\n\r\nfalse/);
+	assert.deepEqual(items[0].json, { trackId, location });
+	assert.equal(requests[1].url, `/bookmarks/import/${trackId}`);
+	assert.deepEqual(items[1].json, { scheduled: true });
+});
+
+test('Cookbook lists URLs and extracts a URL or supplied HTML', async () => {
+	const url = 'https://example.org/article';
+	const html = '<article>Example</article>';
+	const { requests, run } = setup(
+		[
+			{ resource: 'cookbook', operation: 'listUrls' },
+			{ resource: 'cookbook', operation: 'extract', url, responseFormat: 'json' },
+			{ resource: 'cookbook', operation: 'extract', url, html, responseFormat: 'html' },
+		],
+		(_request, number) =>
+			number === 3
+				? { body: html, headers: { 'content-type': 'text/html; charset=utf-8' } }
+				: { body: { url } },
+		3,
+	);
+	const [items] = await run();
+	assert.deepEqual(
+		requests.map((request) => [request.method, request.url]),
+		[
+			['GET', '/cookbook/urls'],
+			['GET', '/cookbook/extract'],
+			['POST', '/cookbook/extract'],
+		],
+	);
+	assert.deepEqual(requests[1].qs, { url });
+	assert.deepEqual(requests[2].body, { url, html });
+	assert.equal(requests[2].headers.Accept, 'text/html');
+	assert.deepEqual(items[2], { json: { url, content: html }, pairedItem: { item: 2 } });
+});
+
+test('bulk Markdown export forwards filters and returns a ZIP file', async () => {
+	const { requests, run } = setup(
+		{
+			resource: 'bookmark',
+			operation: 'exportMany',
+			format: 'md.zip',
+			binaryProperty: 'file',
+			filters: { sort: 'random', seed: 0, isArchived: false },
+		},
+		() => ({ body: Buffer.from('zip'), headers: { 'content-type': 'application/zip' } }),
+	);
+	const [[item]] = await run();
+	assert.equal(requests[0].url, '/bookmarks/export.md.zip');
+	assert.deepEqual(requests[0].qs, { sort: 'random', seed: 0, is_archived: false });
+	assert.equal(item.binary.file.fileName, 'bookmarks.md.zip');
+	assert.equal(item.binary.file.mimeType, 'application/zip');
+});
 
 test('credential protects token, injects bearer authentication and tests profile', () => {
 	const credential = new ReadeckApi();
