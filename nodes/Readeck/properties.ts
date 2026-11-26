@@ -114,7 +114,7 @@ export const properties: INodeProperties[] = [
 	operation('bookmark', [
 		['Create', 'create', 'Create a bookmark'],
 		['Delete', 'delete', 'Delete a bookmark'],
-		['Export', 'export', 'Export a bookmark'],
+		['Export Article', 'export', 'Export a bookmark article'],
 		['Get', 'get', 'Get a bookmark'],
 		['Get Many', 'getMany', 'Get many bookmarks'],
 		['Get Share Link', 'shareLink', 'Get a bookmark share link'],
@@ -140,7 +140,7 @@ export const properties: INodeProperties[] = [
 		['Export EPUB', 'exportEpub', 'Export labeled bookmarks as one EPUB'],
 		['Get', 'get', 'Get a label'],
 		['Get Many', 'getMany', 'Get many labels'],
-		['Update', 'update', 'Rename a label'],
+		['Rename', 'update', 'Rename a label'],
 	]),
 	{ ...operation('profile', [['Get', 'get', 'Get the current profile']]), default: 'get' },
 	required('Bookmark ID', 'bookmarkId', 'bookmark', [
@@ -260,6 +260,7 @@ export const properties: INodeProperties[] = [
 		displayName: 'Format',
 		name: 'format',
 		type: 'options',
+		description: 'HTML and Markdown return text in the content field. EPUB returns a binary file.',
 		options: [
 			{ name: 'EPUB', value: 'epub' },
 			{ name: 'HTML', value: 'html' },
