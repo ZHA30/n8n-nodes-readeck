@@ -448,3 +448,13 @@ test('EPUB and Markdown exports reject HTML error pages returned with HTTP 200',
 		);
 	}
 });
+
+test('update acknowledges Readeck’s 204 response without repeating the write', async () => {
+	const { requests, run } = setup(
+		{ resource: 'bookmark', operation: 'update', bookmarkId: 'book', updateFields: { title: 'New' } },
+		() => ({ statusCode: 204, body: '' }),
+	);
+	assert.deepEqual(await run(), [[{ json: { success: true }, pairedItem: { item: 0 } }]]);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0].method, 'PATCH');
+});

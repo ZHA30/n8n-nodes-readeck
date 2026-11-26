@@ -188,7 +188,9 @@ export class Readeck implements INodeType {
 						qs,
 						body,
 					});
-					data = response.body;
+					data = operation === 'update' && response.statusCode === 204
+						? { success: true }
+						: response.body;
 					if (operation === 'create' && resource === 'bookmark') {
 						data = {
 							...response.body,
